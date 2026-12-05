@@ -1,0 +1,26 @@
+name: OIDC-Drop Upload
+description: Publish a file to OIDC-Drop using a GitHub OIDC token.
+inputs:
+  endpoint:
+    description: HTTPS upload base URL, such as https://downloads.example.com/upload.
+    required: true
+  file:
+    description: Path to the file to publish, relative to the workspace or absolute.
+    required: true
+  variant:
+    description: Artifact variant allowed by the OIDC-Drop server.
+    required: true
+  audience:
+    description: OIDC audience configured on the server.
+    default: oidc-drop
+runs:
+  using: composite
+  steps:
+    - name: Publish file
+      shell: bash
+      env:
+        OIDC_DROP_ENDPOINT: ${{ inputs.endpoint }}
+        OIDC_DROP_FILE: ${{ inputs.file }}
+        OIDC_DROP_VARIANT: ${{ inputs.variant }}
+        OIDC_DROP_AUDIENCE: ${{ inputs.audience }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/upload.sh"
