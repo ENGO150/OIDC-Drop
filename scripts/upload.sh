@@ -4,8 +4,6 @@ set -euo pipefail
 export LC_ALL=C
 
 endpoint=${OIDC_DROP_ENDPOINT%/}
-file=$OIDC_DROP_FILE
-variant=$OIDC_DROP_VARIANT
 audience=$OIDC_DROP_AUDIENCE
 
 if [[ ! $endpoint =~ ^https://[^/@?#[:space:]]+(/[^?#[:space:]]*)?$ ]]; then
@@ -13,14 +11,49 @@ if [[ ! $endpoint =~ ^https://[^/@?#[:space:]]+(/[^?#[:space:]]*)?$ ]]; then
   exit 1
 fi
 
-if [[ ! $variant =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$ ]]; then
-  echo 'variant must use 1–128 ASCII letters, digits, dots, underscores or hyphens and cannot start with a dot' >&2
-  exit 1
-fi
+files=()
+variants=()
+declare -A seen_variants=()
 
-if [[ ! -f $file || ! -r $file || ! -s $file ]]; then
-  echo 'file must be a readable, nonempty regular file' >&2
-  exit 1
+add_file() {
+  local variant=$1 file=$2
+  if [[ ! $variant =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$ ]]; then
+    echo 'variant must use 1–128 ASCII letters, digits, dots, underscores or hyphens and cannot start with a dot' >&2
+    exit 1
+  fi
+  if [[ -v seen_variants[$variant] ]]; then
+    printf 'Duplicate variant: %s\n' "$variant" >&2
+    exit 1
+  fi
+  if [[ ! -f $file || ! -r $file || ! -s $file ]]; then
+    printf 'Expected a readable, nonempty file for variant %s\n' "$variant" >&2
+    exit 1
+  fi
+
+  seen_variants[$variant]=1
+  variants+=("$variant")
+  files+=("$file")
+}
+
+if [[ -n ${OIDC_DROP_FILES:-} ]]; then
+  if [[ -n ${OIDC_DROP_FILE:-} || -n ${OIDC_DROP_VARIANT:-} ]]; then
+    echo 'Use either files or the file and variant inputs' >&2
+    exit 1
+  fi
+  while IFS= read -r entry; do
+    [[ -z $entry ]] && continue
+    if [[ $entry != *=* ]]; then
+      echo 'Expected one variant=path per line in files' >&2
+      exit 1
+    fi
+    add_file "${entry%%=*}" "${entry#*=}"
+  done <<< "$OIDC_DROP_FILES"
+  if (( ${#files[@]} == 0 )); then
+    echo 'Expected at least one variant=path in files' >&2
+    exit 1
+  fi
+else
+  add_file "${OIDC_DROP_VARIANT:-}" "${OIDC_DROP_FILE:-}"
 fi
 
 if [[ -z ${ACTIONS_ID_TOKEN_REQUEST_URL:-} || -z ${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-} ]]; then
@@ -66,21 +99,30 @@ upload_request() {
   done
 }
 
-# Hash through stdin so filenames containing backslashes do not escape the digest.
-digest="$(sha256sum < "$file")"
-digest=${digest%% *}
-size="$(stat -Lc '%s' -- "$file")"
-chunks="$(mktemp -d)"
-trap 'rm -rf -- "$chunks"' EXIT
+publish() (
+  variant=$1
+  file=$2
 
-split -b 67108864 -d -a 6 -- "$file" "$chunks/part-"
-index=0
-for chunk in "$chunks"/part-*; do
-  chunk_digest="$(sha256sum < "$chunk")"
-  printf 'Uploading %s chunk %s (%s bytes total)\n' "$variant" "$index" "$size"
-  upload_request "$chunk" "chunks/$index" --header "X-Chunk-SHA256: ${chunk_digest%% *}"
-  index=$((index + 1))
+  # Hash through stdin so filenames containing backslashes do not escape the digest.
+  digest="$(sha256sum < "$file")"
+  digest=${digest%% *}
+  size="$(stat -Lc '%s' -- "$file")"
+  chunks="$(mktemp -d)"
+  trap 'rm -rf -- "$chunks"' EXIT
+
+  split -b 67108864 -d -a 6 -- "$file" "$chunks/part-"
+  index=0
+  for chunk in "$chunks"/part-*; do
+    chunk_digest="$(sha256sum < "$chunk")"
+    printf 'Uploading %s chunk %s (%s bytes total)\n' "$variant" "$index" "$size"
+    upload_request "$chunk" "chunks/$index" --header "X-Chunk-SHA256: ${chunk_digest%% *}"
+    index=$((index + 1))
+  done
+
+  upload_request /dev/null complete
+  printf 'Published %s (%s)\n' "$variant" "$digest"
+)
+
+for i in "${!files[@]}"; do
+  publish "${variants[i]}" "${files[i]}"
 done
-
-upload_request /dev/null complete
-printf 'Published %s (%s)\n' "$variant" "$digest"

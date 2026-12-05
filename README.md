@@ -241,11 +241,25 @@ server uses a custom `OIDC_AUDIENCE`, set the action's optional `audience`
 input to match. It defaults to `oidc-drop`. The job's `id-token: write`
 permission lets the action mint tokens without a custom secret.
 
-The action uploads one nonempty file in 64 MiB chunks and requests a fresh
-token for every chunk, completion request and retry. Add an upload step per
-file and assign each file its own allowed variant. Each file must fit
-`MAX_UPLOAD_BYTES`. On self-hosted Linux runners, make Bash, curl, jq and GNU
-coreutils available. You can pin the action to a commit SHA in place of
+To publish several files in one step, use `files` in place of `file` and
+`variant`. Give each file a distinct allowed variant and list one
+`variant=path` per line. Paths can contain spaces.
+
+```yaml
+- name: Publish binaries
+  uses: ENGO150/OIDC-Drop@main
+  with:
+    endpoint: ${{ vars.DL_ENDPOINT }}
+    files: |
+      client-linux=target/release/myapp
+      server-linux=target/release/myapp-server
+```
+
+The action uploads files in order in 64 MiB chunks and requests a fresh token
+for every chunk, completion request and retry. Each file must be nonempty and
+fit `MAX_UPLOAD_BYTES`. If an upload fails, the step stops and files already
+published stay available. On self-hosted Linux runners, make Bash, curl, jq and
+GNU coreutils available. You can pin the action to a commit SHA in place of
 `main`.
 
 ## Building the Docker image on GitHub
