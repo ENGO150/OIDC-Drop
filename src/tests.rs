@@ -10,6 +10,7 @@ use std::
     sync::
     {
         Arc,
+        Once,
         Mutex as StdMutex,
     },
     path::
@@ -63,13 +64,28 @@ use crate::
 };
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
+static TRACING: Once = Once::new();
 
 pub(crate) struct Temp(PathBuf);
+
+fn init_tracing()
+{
+    TRACING.call_once(||
+    {
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::level_filters::LevelFilter::TRACE)
+            .with_writer(std::io::sink).finish();
+
+        tracing::subscriber::set_global_default(subscriber).expect("cannot set test subscriber");
+    });
+}
 
 impl Temp
 {
     pub(crate) fn new() -> Self
     {
+        init_tracing();
+
         let root = env::temp_dir().join(format!(
             "oidc-drop-tests-{}-{}",
             process::id(),
